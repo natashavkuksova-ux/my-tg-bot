@@ -10,8 +10,7 @@ from gigachat.models import Chat, Messages, MessagesRole
 
 load_dotenv()
 
-# Проверьте, что эти два названия в кавычках совпадают с вашими настройками на Bothost
-BOT_TOKEN = os.getenv("TELEGRAM_TOKEN")
+BOT_TOKEN = os.getenv("TELEGRAM_TOKEN") or os.getenv("BOT_TOKEN")
 GIGACHAT_CREDENTIALS = os.getenv("GIGACHAT_CREDENTIALS")
 
 bot = Bot(token=BOT_TOKEN)
@@ -37,14 +36,23 @@ def ask_gigachat(history: list[Messages], temp: float = 0.2) -> str:
         messages=history,
         temperature=temp,
     )
-    with GigaChat(credentials=GIGACHAT_CREDENTIALS, verify_ssl_certs=False) as giga:
+    # Явно указываем модель GigaChat-2
+    with GigaChat(
+        credentials=GIGACHAT_CREDENTIALS,
+        model="GigaChat-2",
+        verify_ssl_certs=False
+    ) as giga:
         response = giga.chat(payload)
         return response.choices[0].message.content
 
 async def start_profile_mode(message: types.Message):
     user_id = message.from_user.id
     user_modes[user_id] = "profile"
-    prompt_text = read_file("prompt_profile.txt")
+    try:
+        prompt_text = read_file("prompt_profile.txt")
+    except Exception as e:
+        await message.answer(f"Ошибка: не найден файл prompt_profile.txt на сервере ({e})")
+        return
 
     user_sessions[user_id] = [
         Messages(role=MessagesRole.SYSTEM, content=prompt_text)
@@ -60,7 +68,11 @@ async def start_profile_mode(message: types.Message):
 async def start_policy_mode(message: types.Message):
     user_id = message.from_user.id
     user_modes[user_id] = "policy"
-    policy_text = read_file("policy.txt")
+    try:
+        policy_text = read_file("policy.txt")
+    except Exception as e:
+        await message.answer(f"Ошибка: не найден файл policy.txt на сервере ({e})")
+        return
 
     system_prompt = (
         "Ты — вежливый HR-консультант отдела компенсаций и льгот (C&B). "
