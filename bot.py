@@ -11,7 +11,7 @@ from gigachat.models import Chat, Messages, MessagesRole
 load_dotenv()
 
 # Проверьте, что эти два названия в кавычках совпадают с вашими настройками на Bothost
-BOT_TOKEN = os.getenv("BOT_TOKEN")
+BOT_TOKEN = os.getenv("TELEGRAM_TOKEN")
 GIGACHAT_CREDENTIALS = os.getenv("GIGACHAT_CREDENTIALS")
 
 bot = Bot(token=BOT_TOKEN)
