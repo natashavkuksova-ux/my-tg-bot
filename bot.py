@@ -36,7 +36,6 @@ def ask_gigachat(history: list[Messages], temp: float = 0.2) -> str:
         messages=history,
         temperature=temp,
     )
-    # Явно указываем модель GigaChat-2
     with GigaChat(
         credentials=GIGACHAT_CREDENTIALS,
         model="GigaChat-2",
@@ -48,10 +47,17 @@ def ask_gigachat(history: list[Messages], temp: float = 0.2) -> str:
 async def start_profile_mode(message: types.Message):
     user_id = message.from_user.id
     user_modes[user_id] = "profile"
-    try:
-        prompt_text = read_file("promt_profile.txt")
-    except Exception as e:
-        await message.answer(f"Ошибка: не найден файл promt_profile.txt на сервере ({e})")
+    prompt_text = None
+
+    # Перебираем возможные варианты названия файла
+    for fname in ["Promt_profile.txt", "Promt_profile", "prompt_profile.txt", "Prompt_profile.txt"]:
+        if os.path.exists(fname):
+            prompt_text = read_file(fname)
+            break
+
+    if not prompt_text:
+        files_in_dir = ", ".join(os.listdir("."))
+        await message.answer(f"Файл с инструкцией не найден. Сейчас в папке лежат: {files_in_dir}")
         return
 
     user_sessions[user_id] = [
@@ -68,10 +74,16 @@ async def start_profile_mode(message: types.Message):
 async def start_policy_mode(message: types.Message):
     user_id = message.from_user.id
     user_modes[user_id] = "policy"
-    try:
-        policy_text = read_file("policy.txt")
-    except Exception as e:
-        await message.answer(f"Ошибка: не найден файл policy.txt на сервере ({e})")
+    policy_text = None
+
+    for fname in ["policy.txt", "Policy.txt", "policy"]:
+        if os.path.exists(fname):
+            policy_text = read_file(fname)
+            break
+
+    if not policy_text:
+        files_in_dir = ", ".join(os.listdir("."))
+        await message.answer(f"Файл с положением не найден. Сейчас в папке лежат: {files_in_dir}")
         return
 
     system_prompt = (
