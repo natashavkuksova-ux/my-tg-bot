@@ -1,240 +1,142 @@
 import asyncio
-import csv
-import io
-import json
-import logging
 import os
 from aiogram import Bot, Dispatcher, F, types
-from aiogram.enums import ChatAction
-from aiogram.filters import Command
-from aiogram.types import FSInputFile
+from aiogram.enums import ParseMode
+from aiogram.filters import Command, CommandStart
+from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
+from dotenv import load_dotenv
 from gigachat import GigaChat
-from gigachat.models import Chat, Function, FunctionParameters, Messages, MessagesRole
-import openpyxl
+from gigachat.models import Chat, Messages, MessagesRole
 
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
+load_dotenv()
+
+# Проверьте, что эти два названия в кавычках совпадают с вашими настройками на Bothost
+BOT_TOKEN = os.getenv("BOT_TOKEN")
 GIGACHAT_CREDENTIALS = os.getenv("GIGACHAT_CREDENTIALS")
 
-SYSTEM_PROMPT = (
-    "Ты умный ИИ-ассистент в Telegram на базе российской нейросети GigaChat. "
-    "Отвечай на русском языке четко и по делу. Ты умеешь читать таблицы Excel "
-    "и создавать новые Excel-файлы через функцию create_excel."
-)
-
-CREATE_EXCEL_FUNC = Function(
-    name="create_excel",
-    description="Создает Excel файл (.xlsx) с таблицей данных и отправляет его пользователю. Вызывай эту функцию, когда пользователь просит сделать, создать или скачать таблицу/файл Excel.",
-    parameters=FunctionParameters(
-        type="object",
-        properties={
-            "filename": {
-                "type": "string",
-                "description": "Имя файла латиницей с расширением .xlsx (например, budget.xlsx)",
-            },
-            "columns": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Список названий столбцов таблицы",
-            },
-            "rows": {
-                "type": "array",
-                "items": {"type": "array", "items": {"type": "string"}},
-                "description": "Список строк таблицы. Количество элементов в каждой строке должно совпадать с количеством столбцов.",
-            },
-        },
-        required=["filename", "columns", "rows"],
-    ),
-)
-
-user_histories = {}
-bot = Bot(token=TELEGRAM_TOKEN)
+bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
+user_sessions: dict[int, list[Messages]] = {}
+user_modes: dict[int, str] = {}
 
-def get_history(user_id: int) -> list:
-    if user_id not in user_histories:
-        user_histories[user_id] = [
-            Messages(role=MessagesRole.SYSTEM, content=SYSTEM_PROMPT)
-        ]
-    return user_histories[user_id]
+main_menu = ReplyKeyboardMarkup(
+    keyboard=[
+        [KeyboardButton(text="📋 Описать должность")],
+        [KeyboardButton(text="💰 Вопрос по льготам и премиям")]
+    ],
+    resize_keyboard=True
+)
 
+def read_file(filename: str) -> str:
+    with open(filename, "r", encoding="utf-8") as file:
+        return file.read()
 
-@dp.message(Command("start"))
-async def cmd_start(message: types.Message):
-    user_histories[message.from_user.id] = [
-        Messages(role=MessagesRole.SYSTEM, content=SYSTEM_PROMPT)
+def ask_gigachat(history: list[Messages], temp: float = 0.2) -> str:
+    payload = Chat(
+        messages=history,
+        temperature=temp,
+    )
+    with GigaChat(credentials=GIGACHAT_CREDENTIALS, verify_ssl_certs=False) as giga:
+        response = giga.chat(payload)
+        return response.choices[0].message.content
+
+async def start_profile_mode(message: types.Message):
+    user_id = message.from_user.id
+    user_modes[user_id] = "profile"
+    prompt_text = read_file("prompt_profile.txt")
+
+    user_sessions[user_id] = [
+        Messages(role=MessagesRole.SYSTEM, content=prompt_text)
     ]
+
     await message.answer(
-        "Привет! Я твой ИИ-ассистент на базе российского GigaChat. Вот что я умею:\n"
-        "1. Отвечать на любые вопросы и помогать с текстами.\n"
-        "2. Читать Excel-файлы — отправь мне .xlsx файл и напиши, что в нём нужно найти или посчитать.\n"
-        "3. Создавать Excel-таблицы — попроси сделать таблицу, и я пришлю готовый .xlsx файл.\n\n"
-        "Команда /clear очистит память диалога."
+        "Режим <b>«Конструктор должностей»</b> включен.\n\n"
+        "<b>Шаг 1.</b> Назовите должность, отдел и главную цель — зачем компании нужен этот сотрудник?",
+        parse_mode=ParseMode.HTML,
+        reply_markup=main_menu
     )
 
+async def start_policy_mode(message: types.Message):
+    user_id = message.from_user.id
+    user_modes[user_id] = "policy"
+    policy_text = read_file("policy.txt")
 
-@dp.message(Command("clear"))
-async def cmd_clear(message: types.Message):
-    user_histories[message.from_user.id] = [
-        Messages(role=MessagesRole.SYSTEM, content=SYSTEM_PROMPT)
+    system_prompt = (
+        "Ты — вежливый HR-консультант отдела компенсаций и льгот (C&B). "
+        "Отвечай на вопросы сотрудников строго на основе приведенного ниже документа. "
+        "Отвечай кратко, по делу и простым языком. "
+        "Если ответа нет в документе, напиши: 'В текущем положении нет информации по этому вопросу. "
+        "Обратитесь к специалисту C&B.' Не придумывай правила сам.\n\n"
+        f"ДОКУМЕНТ:\n{policy_text}"
+    )
+
+    user_sessions[user_id] = [
+        Messages(role=MessagesRole.SYSTEM, content=system_prompt)
     ]
-    await message.answer("Память очищена! Начнём с чистого листа.")
 
+    await message.answer(
+        "Режим <b>«Консультант по льготам и премиям»</b> включен.\n\n"
+        "Задайте любой вопрос по соцпакету, ДМС, выплатам или условиям премирования.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=main_menu
+    )
 
-async def process_gigachat_request(
-    user_id: int, chat_id: int, user_text: str
-):
-    history = get_history(user_id)
-    history.append(Messages(role=MessagesRole.USER, content=user_text))
+@dp.message(CommandStart())
+async def cmd_start(message: types.Message):
+    await message.answer(
+        "Здравствуйте! Я HR-ассистент направления C&B.\n"
+        "Выберите нужный инструмент в меню ниже:",
+        reply_markup=main_menu
+    )
 
-    if len(history) > 16:
-        history = [history[0]] + history[-15:]
-        user_histories[user_id] = history
+@dp.message(Command("profile"))
+@dp.message(F.text == "📋 Описать должность")
+async def select_profile(message: types.Message):
+    await start_profile_mode(message)
 
-    await bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
+@dp.message(Command("policy"))
+@dp.message(F.text == "💰 Вопрос по льготам и премиям")
+async def select_policy(message: types.Message):
+    await start_policy_mode(message)
 
-    try:
-        async with GigaChat(
-            credentials=GIGACHAT_CREDENTIALS,
-            verify_ssl_certs=False,
-        ) as giga:
-            # Запрашиваем у Сбера точный список моделей, доступных вашему ключу
-            models_resp = await giga.aget_models()
-            available_models = [
-                m.id_ for m in models_resp.data if "Embed" not in m.id_
-            ]
-            print("Доступные модели GigaChat:", available_models)
-            chosen_model = (
-                available_models[0] if available_models else "GigaChat-2"
-            )
-
-            payload = Chat(
-                model=chosen_model,
-                messages=history,
-                functions=[CREATE_EXCEL_FUNC],
-                function_call="auto",
-                temperature=0.5,
-            )
-            response = await giga.achat(payload)
-
-        msg = response.choices[0].message
-
-        if msg.function_call and msg.function_call.name == "create_excel":
-            args = msg.function_call.arguments
-            if isinstance(args, str):
-                args = json.loads(args)
-
-            filename = args.get("filename", "table.xlsx")
-            if not filename.endswith(".xlsx"):
-                filename += ".xlsx"
-
-            columns = args.get("columns", [])
-            rows = args.get("rows", [])
-
-            wb = openpyxl.Workbook()
-            ws = wb.active
-            if columns:
-                ws.append(columns)
-            for row in rows:
-                ws.append(row)
-
-            temp_path = f"temp_{user_id}_{filename}"
-            wb.save(temp_path)
-
-            doc = FSInputFile(temp_path, filename=filename)
-            await bot.send_document(
-                chat_id=chat_id,
-                document=doc,
-                caption=f"Готово! Вот ваша таблица {filename}.",
-            )
-
-            if os.path.exists(temp_path):
-                os.remove(temp_path)
-
-            history.append(
-                Messages(
-                    role=MessagesRole.ASSISTANT,
-                    content=f"Я создал и отправил файл {filename}.",
-                )
-            )
-            return
-
-        reply_text = msg.content or "Готово!"
-        history.append(
-            Messages(role=MessagesRole.ASSISTANT, content=reply_text)
-        )
-        await bot.send_message(chat_id=chat_id, text=reply_text)
-
-    except Exception as e:
-        await bot.send_message(
-            chat_id=chat_id, text=f"Ошибка при обращении к GigaChat: {e}"
-        )
-
-
-@dp.message(F.document)
-async def handle_document(message: types.Message):
-    doc = message.document
-    if not doc.file_name.endswith(".xlsx"):
-        await message.answer(
-            "Пока я умею читать только таблицы Excel в формате .xlsx"
-        )
+@dp.message()
+async def handle_dialog(message: types.Message):
+    if not message.text:
         return
 
     user_id = message.from_user.id
-    await bot.send_chat_action(
-        chat_id=message.chat.id, action=ChatAction.TYPING
+
+    if user_id not in user_sessions:
+        await message.answer(
+            "Пожалуйста, сначала выберите режим работы в меню ниже:",
+            reply_markup=main_menu
+        )
+        return
+
+    user_sessions[user_id].append(
+        Messages(role=MessagesRole.USER, content=message.text)
     )
 
-    doc_path = f"doc_{user_id}_{doc.file_name}"
+    wait_msg = await message.answer("Думаю...")
+    current_temp = 0.3 if user_modes.get(user_id) == "profile" else 0.1
+
     try:
-        file_info = await bot.get_file(doc.file_id)
-        await bot.download_file(file_info.file_path, doc_path)
+        reply = await asyncio.to_thread(ask_gigachat, user_sessions[user_id], current_temp)
 
-        wb = openpyxl.load_workbook(doc_path, data_only=True)
-        ws = wb.active
-
-        output = io.StringIO()
-        writer = csv.writer(output)
-        for i, row in enumerate(ws.iter_rows(values_only=True)):
-            if i >= 100:
-                break
-            writer.writerow([cell if cell is not None else "" for cell in row])
-
-        table_preview = output.getvalue()
-        user_caption = (
-            message.caption
-            or "Проанализируй эту таблицу и кратко расскажи, что в ней находится."
+        user_sessions[user_id].append(
+            Messages(role=MessagesRole.ASSISTANT, content=reply)
         )
 
-        prompt_with_table = (
-            f"Пользователь прислал Excel-файл '{doc.file_name}'. Вот его содержимое (в формате CSV):\n"
-            f"```csv\n{table_preview}\n```\n"
-            f"Запрос пользователя: {user_caption}"
-        )
-
-        await process_gigachat_request(
-            user_id, message.chat.id, prompt_with_table
-        )
-
+        await wait_msg.edit_text(reply, parse_mode=ParseMode.HTML)
     except Exception as e:
-        await message.answer(f"Ошибка при чтении файла Excel: {e}")
-    finally:
-        if os.path.exists(doc_path):
-            os.remove(doc_path)
-
-
-@dp.message(F.text)
-async def handle_text(message: types.Message):
-    await process_gigachat_request(
-        message.from_user.id, message.chat.id, message.text
-    )
-
+        try:
+            await wait_msg.edit_text(reply)
+        except Exception:
+            await wait_msg.edit_text(f"Произошла ошибка: {e}")
 
 async def main():
-    logging.basicConfig(level=logging.INFO)
-    print("Бот на базе GigaChat успешно запущен!")
     await dp.start_polling(bot)
-
 
 if __name__ == "__main__":
     asyncio.run(main())
