@@ -49,9 +49,9 @@ async def start_profile_mode(message: types.Message):
     user_id = message.from_user.id
     user_modes[user_id] = "profile"
     try:
-        prompt_text = read_file("prompt_profile.txt")
+        prompt_text = read_file("promt_profile.txt")
     except Exception as e:
-        await message.answer(f"Ошибка: не найден файл prompt_profile.txt на сервере ({e})")
+        await message.answer(f"Ошибка: не найден файл promt_profile.txt на сервере ({e})")
         return
 
     user_sessions[user_id] = [
