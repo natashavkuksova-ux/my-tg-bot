@@ -49,15 +49,14 @@ async def start_profile_mode(message: types.Message):
     user_modes[user_id] = "profile"
     prompt_text = None
 
-    # Перебираем возможные варианты названия файла
-    for fname in ["Promt_profile.txt", "Promt_profile", "promt_profile.txt", "Prompt_profile.txt"]:
+    for fname in ["promt_profile.txt", "prompt_profile.txt"]:
         if os.path.exists(fname):
             prompt_text = read_file(fname)
             break
 
     if not prompt_text:
         files_in_dir = ", ".join(os.listdir("."))
-        await message.answer(f"Файл с инструкцией не найден. Сейчас в папке лежат: {files_in_dir}")
+        await message.answer(f"Файл с инструкцией не найден. В папке: {files_in_dir}")
         return
 
     user_sessions[user_id] = [
@@ -74,16 +73,10 @@ async def start_profile_mode(message: types.Message):
 async def start_policy_mode(message: types.Message):
     user_id = message.from_user.id
     user_modes[user_id] = "policy"
-    policy_text = None
-
-    for fname in ["policy.txt", "Policy.txt", "policy"]:
-        if os.path.exists(fname):
-            policy_text = read_file(fname)
-            break
-
-    if not policy_text:
-        files_in_dir = ", ".join(os.listdir("."))
-        await message.answer(f"Файл с положением не найден. Сейчас в папке лежат: {files_in_dir}")
+    try:
+        policy_text = read_file("policy.txt")
+    except Exception as e:
+        await message.answer(f"Ошибка: не найден файл policy.txt ({e})")
         return
 
     system_prompt = (
@@ -160,6 +153,7 @@ async def handle_dialog(message: types.Message):
             await wait_msg.edit_text(f"Произошла ошибка: {e}")
 
 async def main():
+    print("HR-бот успешно запущен!")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
