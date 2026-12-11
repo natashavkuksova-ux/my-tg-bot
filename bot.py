@@ -50,7 +50,7 @@ async def start_profile_mode(message: types.Message):
     prompt_text = None
 
     # Перебираем возможные варианты названия файла
-    for fname in ["Promt_profile.txt", "Promt_profile", "prompt_profile.txt", "Prompt_profile.txt"]:
+    for fname in ["Promt_profile.txt", "Promt_profile", "promt_profile.txt", "Prompt_profile.txt"]:
         if os.path.exists(fname):
             prompt_text = read_file(fname)
             break
