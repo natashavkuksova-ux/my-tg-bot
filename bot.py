@@ -6,7 +6,12 @@ import re
 from aiogram import Bot, Dispatcher, F, types
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
-from aiogram.types import FSInputFile, KeyboardButton, ReplyKeyboardMarkup
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+)
 from dotenv import load_dotenv
 from gigachat import GigaChat
 from gigachat.models import Chat, Messages, MessagesRole
@@ -23,6 +28,9 @@ dp = Dispatcher()
 user_sessions: dict[int, list[Messages]] = {}
 user_modes: dict[int, str] = {}
 calc_data: dict[int, dict] = {}
+draft_profiles: dict[int, dict] = (
+    {}
+)  # Храним черновик должности до утверждения
 
 REGISTRY_FILE = "roles_registry.xlsx"
 
@@ -38,13 +46,25 @@ main_menu = ReplyKeyboardMarkup(
     resize_keyboard=True,
 )
 
+# Кнопки согласования прямо под черновиком карточки
+confirm_keyboard = InlineKeyboardMarkup(
+    inline_keyboard=[[
+        InlineKeyboardButton(
+            text="✅ Утвердить и сохранить в Excel",
+            callback_data="approve_role",
+        ),
+        InlineKeyboardButton(
+            text="✏️ Внести правки", callback_data="edit_role"
+        ),
+    ]]
+)
+
 
 def read_file(filename: str) -> str:
   with open(filename, "r", encoding="utf-8") as file:
     return file.read()
 
 
-# Функция сохранения профиля должности в Excel по столбцам
 def save_role_to_excel(data: dict, filename: str = REGISTRY_FILE):
   if os.path.exists(filename):
     wb = openpyxl.load_workbook(filename)
@@ -53,9 +73,8 @@ def save_role_to_excel(data: dict, filename: str = REGISTRY_FILE):
     wb = openpyxl.Workbook()
     sheet = wb.active
     sheet.title = "Реестр должностей"
-    # Создаем шапку таблицы при первом запуске
     headers = [
-        "Дата создания",
+        "Дата утверждения",
         "Должность",
         "Подразделение",
         "Главная цель",
@@ -82,10 +101,16 @@ def save_role_to_excel(data: dict, filename: str = REGISTRY_FILE):
   wb.save(filename)
 
 
-# Форматирование JSON-ответа в красивую карточку для Telegram
-def format_role_card(data: dict) -> str:
+def format_role_card(data: dict, is_draft: bool = True) -> str:
+  header = (
+      "📝 <b>ЧЕРНОВИК ПРОФИЛЯ ДОЛЖНОСТИ</b> <i>(проверьте перед отправкой)</i>"
+      if is_draft
+      else (
+          "✅ <b>ПРОФИЛЬ ДОЛЖНОСТИ УТВЕРЖДЕН</b> <i>(записано в реестр Excel)</i>"
+      )
+  )
   return (
-      "📋 <b>ПРОФИЛЬ ДОЛЖНОСТИ</b> <i>(сохранено в Excel)</i>\n\n"
+      f"{header}\n\n"
       f"<b>Должность:</b> {data.get('role_name', '')}\n"
       f"<b>Подразделение:</b> {data.get('department', '')}\n\n"
       f"🎯 <b>Главная цель:</b>\n{data.get('main_goal', '')}\n\n"
@@ -155,6 +180,7 @@ def calculate_bonus_math(
 async def start_profile_mode(message: types.Message):
   user_id = message.from_user.id
   user_modes[user_id] = "profile"
+  draft_profiles.pop(user_id, None)
   prompt_text = None
 
   for fname in ["promt_profile.txt", "prompt_profile.txt"]:
@@ -177,6 +203,45 @@ async def start_profile_mode(message: types.Message):
       parse_mode=ParseMode.HTML,
       reply_markup=main_menu,
   )
+
+
+# --- ОБРАБОТКА КНОПОК ПОД ЧЕРНОВИКОМ ---
+@dp.callback_query(F.data == "approve_role")
+async def handle_approve_role(callback: types.CallbackQuery):
+  user_id = callback.from_user.id
+  role_data = draft_profiles.get(user_id)
+
+  if not role_data:
+    await callback.answer(
+        "Черновик устарел. Начните описание заново.", show_alert=True
+    )
+    return
+
+  save_role_to_excel(role_data)
+  final_text = format_role_card(role_data, is_draft=False)
+  draft_profiles.pop(user_id, None)
+  user_modes[user_id] = None
+
+  await callback.message.edit_text(final_text, parse_mode=ParseMode.HTML)
+  await callback.answer("Сохранено в реестр Excel!")
+
+
+@dp.callback_query(F.data == "edit_role")
+async def handle_edit_role(callback: types.CallbackQuery):
+  user_id = callback.from_user.id
+  if user_id not in draft_profiles:
+    await callback.answer(
+        "Черновик не найден. Начните описание заново.", show_alert=True
+    )
+    return
+
+  user_modes[user_id] = "profile_edit"
+  await callback.message.answer(
+      "✏️ Напишите в свободной форме, <b>что именно нужно поправить, убрать или"
+      " добавить</b> в карточку:",
+      parse_mode=ParseMode.HTML,
+  )
+  await callback.answer()
 
 
 # --- РЕЖИМ 2: КОНСУЛЬТАНТ ПО ЛЬГОТАМ И ПРЕМИЯМ ---
@@ -262,70 +327,13 @@ async def select_calc(message: types.Message):
 async def export_registry(message: types.Message):
   if not os.path.exists(REGISTRY_FILE):
     await message.answer(
-        "Реестр пока пуст. Сначала опишите хотя бы одну должность через кнопку"
-        " «📋 Описать должность»."
+        "Реестр пока пуст. Сначала утвердите хотя бы одну должность через"
+        " кнопку «📋 Описать должность»."
     )
     return
 
   doc = FSInputFile(REGISTRY_FILE)
   await message.answer_document(
       doc,
-      caption="📊 Актуальный реестр описанных должностей (по столбцам).",
+      caption="📊 Актуальный реестр утвержденных должностей (по столбцам).",
   )
-
-
-@dp.message()
-async def handle_dialog(message: types.Message):
-  if not message.text:
-    return
-
-  user_id = message.from_user.id
-  mode = user_modes.get(user_id)
-
-  if not mode:
-    await message.answer(
-        "Пожалуйста, выберите режим работы в меню ниже:", reply_markup=main_menu
-    )
-    return
-
-  # --- ЛОГИКА КАЛЬКУЛЯТОРА: ШАГ 1 ---
-  if mode == "calc_role":
-    wait_msg = await message.answer("Ищу должность в выгрузке 1С...")
-    try:
-      staff_list = load_1c_data("staffing_1c.xlsx")
-      roles_names = [item["role"] for item in staff_list]
-
-      match_prompt = (
-          "У тебя есть точный список должностей из штатного расписания 1С:\n"
-          f"{', '.join(roles_names)}\n\n"
-          f"Пользователь написал свою должность так: '{message.text}'.\n"
-          "Верни ТОЛЬКО одно точное название должности из списка выше,"
-          " которое лучше всего подходит. Никаких точек, пояснений и лишних"
-          " слов. Если подходящей должности в списке точно нет, верни слово:"
-          " НЕТ"
-      )
-
-      matched_role = await asyncio.to_thread(
-          ask_gigachat,
-          [Messages(role=MessagesRole.USER, content=match_prompt)],
-          0.1,
-      )
-      matched_role = matched_role.strip().strip('"').strip("'")
-
-      found_item = next(
-          (
-              item
-              for item in staff_list
-              if item["role"].lower() == matched_role.lower()
-          ),
-          None,
-      )
-
-      if not found_item:
-        await wait_msg.edit_text(
-            f"Должность «{message.text}» не найдена в штатном расписании.\n"
-            f"Доступные роли в демо-базе: {', '.join(roles_names)}.\n\n"
-            "Попробуйте ввести название еще раз:"
-        )
-        return
-
