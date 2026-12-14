@@ -1,4 +1,3 @@
-python
 import asyncio
 import json
 import os
@@ -24,9 +23,6 @@ load_dotenv()
 
 BOT_TOKEN = os.getenv("TELEGRAM_TOKEN") or os.getenv("BOT_TOKEN")
 GIGACHAT_CREDENTIALS = os.getenv("GIGACHAT_CREDENTIALS")
-
-# Впишите сюда ваш числовой Telegram ID (узнать можно по команде /myid в боте)
-# Например: ADMIN_ID = 123456789
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 
 bot = Bot(token=BOT_TOKEN)
@@ -72,7 +68,6 @@ def read_file(filename: str) -> str:
         return file.read()
 
 
-# Дописываем новую строку в единый накопительный реестр Excel
 def save_role_to_excel(data: dict, author_name: str = "", filename: str = REGISTRY_FILE):
     if os.path.exists(filename):
         wb = openpyxl.load_workbook(filename)
@@ -180,7 +175,6 @@ def calculate_bonus_math(
     return bonus, coef, comment
 
 
-# --- РЕЖИМ 1: КОНСТРУКТОР ДОЛЖНОСТЕЙ ---
 async def start_profile_mode(message: types.Message):
     user_id = message.from_user.id
     user_modes[user_id] = "profile"
@@ -208,7 +202,6 @@ async def start_profile_mode(message: types.Message):
     )
 
 
-# --- ОБРАБОТКА КНОПОК ПОД ЧЕРНОВИКОМ ---
 @dp.callback_query(F.data == "approve_role")
 async def handle_approve_role(callback: types.CallbackQuery):
     user_id = callback.from_user.id
@@ -230,7 +223,6 @@ async def handle_approve_role(callback: types.CallbackQuery):
     await callback.message.edit_text(final_text, parse_mode=ParseMode.HTML)
     await callback.answer("Сохранено в единый реестр!")
 
-    # Отправляем уведомление и актуальный файл реестра руководителю C&B
     if ADMIN_ID != 0:
         try:
             doc = FSInputFile(REGISTRY_FILE)
@@ -267,7 +259,6 @@ async def handle_edit_role(callback: types.CallbackQuery):
     await callback.answer()
 
 
-# --- РЕЖИМ 2: КОНСУЛЬТАНТ ПО ЛЬГОТАМ И ПРЕМИЯМ ---
 async def start_policy_mode(message: types.Message):
     user_id = message.from_user.id
     user_modes[user_id] = "policy"
@@ -298,7 +289,6 @@ async def start_policy_mode(message: types.Message):
     )
 
 
-# --- РЕЖИМ 3: КАЛЬКУЛЯТОР ПРЕМИИ ПО ВЫГРУЗКЕ ИЗ 1С ---
 async def start_calc_mode(message: types.Message):
     user_id = message.from_user.id
     if not os.path.exists("staffing_1c.xlsx"):
@@ -308,15 +298,17 @@ async def start_calc_mode(message: types.Message):
     user_modes[user_id] = "calc_role"
     calc_data[user_id] = {}
 
-await message.answer(
-"Режим «Калькулятор премии (по штатному расписанию 1С)» включен.\n\n"
-"Напишите название вашей должности (например: ведущий аналитик или менеджер по продажам):",
-parse_mode=ParseMode.HTML,
-reply_markup=main_menu,
-)
+    await message.answer(
+        "Режим <b>«Калькулятор премии (по штатному расписанию 1С)»</b> включен.\n\n"
+        "Напишите <b>название вашей должности</b> (например: <i>ведущий аналитик</i> или <i>менеджер по продажам</i>):",
+        parse_mode=ParseMode.HTML,
+        reply_markup=main_menu,
+    )
+
+
 @dp.message(CommandStart())
 async def cmd_start(message: types.Message):
-await message.answer(
+    await message.answer(
 "Здравствуйте! Я HR-ассистент направления C&B.\n"
 "Выберите нужный инструмент в меню ниже:",
 reply_markup=main_menu,
@@ -364,7 +356,6 @@ await message.answer(
 "Пожалуйста, выберите режим работы в меню ниже:", reply_markup=main_menu
 )
 return
-# --- ВНЕСЕНИЕ ПРАВОК В ЧЕРНОВИК ДОЛЖНОСТИ ---
 if mode == "profile_edit":
 wait_msg = await message.answer("Обновляю черновик по вашим правкам...")
 current_draft = draft_profiles.get(user_id, {})
@@ -397,7 +388,6 @@ await wait_msg.edit_text(
 except Exception as e:
 await wait_msg.edit_text(f"Ошибка при обновлении черновика: {e}")
 return
-# --- ЛОГИКА КАЛЬКУЛЯТОРА: ШАГ 1 ---
 if mode == "calc_role":
 wait_msg = await message.answer("Ищу должность в выгрузке 1С...")
 try:
@@ -443,7 +433,6 @@ parse_mode=ParseMode.HTML,
 except Exception as e:
 await wait_msg.edit_text(f"Ошибка при чтении таблицы 1С: {e}")
 return
-# --- ЛОГИКА КАЛЬКУЛЯТОРА: ШАГ 2 ---
 if mode == "calc_plan":
 try:
 clean_num = message.text.replace("%", "").replace(",", ".").strip()
@@ -470,7 +459,6 @@ await message.answer(
 "Пожалуйста, введите процент выполнения плана числом (например: 100 или 85.5)."
 )
 return
-# --- ДИАЛОГ ДЛЯ КОНСТРУКТОРА ДОЛЖНОСТЕЙ И КОНСУЛЬТАНТА ---
 user_sessions[user_id].append(
 Messages(role=MessagesRole.USER, content=message.text)
 )
@@ -483,7 +471,6 @@ ask_gigachat, user_sessions[user_id], current_temp
 user_sessions[user_id].append(
 Messages(role=MessagesRole.ASSISTANT, content=reply)
 )
-# Показываем черновик с кнопками согласования
 if mode == "profile" and '"status": "complete"' in reply:
 json_match = re.search(r"{.*}", reply, re.DOTALL)
 if json_match:
