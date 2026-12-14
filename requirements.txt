@@ -1,3 +1,4 @@
 aiogram
 gigachat
+python-dotenv
 openpyxl
